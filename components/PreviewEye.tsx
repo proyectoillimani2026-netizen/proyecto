@@ -4,9 +4,9 @@ export function PreviewEye({ back }: { back?: boolean }) {
   return (
     <Link
       className={back ? "eye-btn floating" : "eye-btn"}
-      href={back ? "/admin" : "/"}
-      aria-label={back ? "Dejar de ver como cliente" : "Ver como cliente"}
-      title={back ? "Dejar de ver como cliente" : "Ver como cliente"}
+      href={back ? "/admin" : "/?preview=admin"}
+      aria-label={back ? "Volver a administración" : "Ver tienda como cliente"}
+      title={back ? "Volver a administración" : "Ver tienda como cliente"}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4.4 11.4 2.6 8.2" />

@@ -11,16 +11,20 @@ export async function POST(request: Request) {
   const file = form.get("file");
   if (!(file instanceof File)) return Response.json({ error: "Elegí una imagen." }, { status: 400 });
   if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
-    return Response.json({ error: "Subí una foto JPG, PNG o WebP." }, { status: 400 });
+    return Response.json({ error: "Subí una imagen raster compatible, como JPG, PNG, WebP o AVIF." }, { status: 400 });
   }
   if (file.size > 4_000_000) return Response.json({ error: "La imagen puede pesar hasta 4 MB." }, { status: 400 });
 
   try {
     const original = Buffer.from(await file.arrayBuffer());
-    const [thumb, large] = await Promise.all([toWebp(original, 256), toWebp(original, 720)]);
+    const banner = form.get("kind") === "banner";
+    const [thumb, large] = banner
+      ? await Promise.all([toWebp(original, 800), toWebp(original, 1200)])
+      : await Promise.all([toWebp(original, 256), toWebp(original, 720)]);
     const id = `${Date.now()}-${randomBytes(4).toString("hex")}`;
-    await uploadWebp(`menu/${id}-256.webp`, thumb);
-    const url = await uploadWebp(`menu/${id}-720.webp`, large);
+    const prefix = banner ? "site" : "menu";
+    await uploadWebp(`${prefix}/${id}-${banner ? "800" : "256"}.webp`, thumb);
+    const url = await uploadWebp(`${prefix}/${id}-${banner ? "1200" : "720"}.webp`, large);
     return Response.json({ url });
   } catch (error) {
     const message = error instanceof Error ? error.message : "No pudimos convertir esa imagen.";

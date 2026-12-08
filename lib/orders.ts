@@ -29,7 +29,8 @@ function clean(value: string, max: number) {
   return value.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-export function createOrder(db: DB, input: CreateOrderInput) {
+export function createOrder(db: DB, input: CreateOrderInput, options: { whatsappRequest?: boolean } = {}) {
+  const whatsappRequest = options.whatsappRequest === true;
   const name = clean(input.customerName || "", 80);
   const phone = argentinaPhone(clean(input.phone || "", 30));
   const email = clean(input.email || "", 80);
@@ -43,18 +44,21 @@ export function createOrder(db: DB, input: CreateOrderInput) {
   if (!Array.isArray(input.items) || input.items.length === 0) throw new HttpError(400, "El pedido está vacío.");
   if (input.items.length > 30) throw new HttpError(400, "Hay demasiados productos distintos.");
 
+  const productIds = new Set<string>();
   const items = input.items.map((item) => {
     const quantity = Math.floor(Number(item.quantity));
     if (!Number.isFinite(quantity) || quantity < 1 || quantity > 30) {
       throw new HttpError(400, "La cantidad de un producto no es válida.");
     }
+    if (productIds.has(item.productId)) throw new HttpError(400, "Un producto aparece más de una vez en el pedido.");
+    productIds.add(item.productId);
     const product = db.products.find((entry) => entry.id === item.productId);
-    if (!product || !product.available || product.soldOut) throw new HttpError(400, "Un producto ya no está disponible.");
+    if (!product || (!whatsappRequest && (!product.available || product.soldOut))) throw new HttpError(400, "Un producto ya no está disponible.");
     const limited = product.stock > 0;
-    if (limited && product.stock < quantity) {
+    if (!whatsappRequest && limited && product.stock < quantity) {
       throw new HttpError(400, `No hay stock suficiente de ${product.name}. Quedan ${product.stock}.`);
     }
-    if (limited) product.stock -= quantity;
+    if (!whatsappRequest && limited) product.stock -= quantity;
     const price = unitPrice(product.price, product.discountPercent);
     return {
       productId: product.id,
@@ -63,7 +67,7 @@ export function createOrder(db: DB, input: CreateOrderInput) {
       basePrice: product.price,
       discountPercent: product.discountPercent,
       unitPrice: price,
-      limitedStock: limited,
+      limitedStock: !whatsappRequest && limited,
     };
   });
 
@@ -75,7 +79,7 @@ export function createOrder(db: DB, input: CreateOrderInput) {
     throw new HttpError(400, "No pudimos calcular la distancia hasta tu dirección.");
   }
   const deliveryFee = quoteFee(distanceKm, db.restaurant.pricePerKm || 0, totalItems, db.restaurant.freeDeliveryFrom, mode);
-  const paymentMethod = input.paymentMethod === "mercadopago" ? "mercadopago" : "cash";
+  const paymentMethod = !whatsappRequest && input.paymentMethod === "mercadopago" ? "mercadopago" : "cash";
 
   db.orderSeq += 1;
   const now = new Date().toISOString();
@@ -83,6 +87,7 @@ export function createOrder(db: DB, input: CreateOrderInput) {
     id: randomUUID(),
     code: `IE-${String(db.orderSeq).padStart(4, "0")}`,
     customerId: input.customerId,
+    source: whatsappRequest ? "whatsapp" : undefined,
     customerName: name,
     phone,
     email,
@@ -99,12 +104,12 @@ export function createOrder(db: DB, input: CreateOrderInput) {
     total: totalItems + deliveryFee,
     paymentMethod,
     paymentStatus: "pending",
-    status: paymentMethod === "cash" ? "received" : "pending_payment",
+    status: whatsappRequest ? "pending_approval" : paymentMethod === "cash" ? "received" : "pending_payment",
     messages: [],
     createdAt: now,
     updatedAt: now,
   };
-  ensureDeliveryPin(order);
+  if (!whatsappRequest) ensureDeliveryPin(order);
   db.orders.unshift(order);
   return order;
 }
@@ -176,15 +181,22 @@ function assertKitchenOwner(order: Order, session: Session) {
 }
 
 function inProgress(order: Order) {
+  if (order.status === "pending_approval") return false;
   if (paid(order)) return true;
   return order.paymentMethod === "cash" && order.status !== "pending_payment" && order.status !== "cancelled";
 }
 
 export function deliveryPinDue(order: Order) {
   if (order.mode !== "delivery" || order.deliveryPin) return false;
-  if (order.status === "cancelled" || order.status === "pending_payment") return false;
+  if (order.status === "cancelled" || order.status === "pending_payment" || order.status === "pending_approval") return false;
   if (order.paymentMethod === "mercadopago" && order.paymentStatus !== "approved") return false;
   return true;
+}
+
+export function guestCanSeeDeliveryPin(order: Order) {
+  return order.source === "whatsapp" &&
+    order.mode === "delivery" &&
+    ["received", "preparing", "ready", "out_for_delivery"].includes(order.status);
 }
 
 export function ensureDeliveryPin(order: Order) {
@@ -231,6 +243,57 @@ export function applyOrderAction(db: DB, orderId: string, action: string, sessio
   const now = new Date().toISOString();
   const staff = session.role === "admin" || session.role === "kitchen" || session.role === "delivery" || session.role === "waiter";
 
+  if (action === "remove_item") {
+    if (session.role !== "admin") throw new HttpError(401, "Solo administración puede modificar esta solicitud.");
+    if (order.source !== "whatsapp" || order.status !== "pending_approval") {
+      throw new HttpError(400, "Solo se pueden modificar solicitudes de WhatsApp pendientes.");
+    }
+    const itemIndex = order.items.findIndex((item) => item.productId === text);
+    if (itemIndex < 0) throw new HttpError(404, "No encontramos ese producto en el pedido.");
+    if (order.items.length === 1) throw new HttpError(400, "No se puede dejar el pedido vacío. Cancelalo si no hay productos disponibles.");
+    order.items.splice(itemIndex, 1);
+    const subtotal = order.items.reduce((sum, item) => sum + item.basePrice * item.quantity, 0);
+    const itemTotal = order.items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    order.subtotal = subtotal;
+    order.discountTotal = subtotal - itemTotal;
+    order.deliveryFee = quoteFee(order.distanceKm || 0, db.restaurant.pricePerKm || 0, itemTotal, db.restaurant.freeDeliveryFrom, order.mode);
+    order.total = itemTotal + order.deliveryFee;
+    logEvent(db, order, session, "remove_item", "Quitó un producto no disponible", now);
+    order.updatedAt = now;
+    return order;
+  }
+
+  if (action === "approve_whatsapp") {
+    if (session.role !== "admin") throw new HttpError(401, "Solo administración puede aprobar esta solicitud.");
+    if (order.source !== "whatsapp" || order.status !== "pending_approval") {
+      throw new HttpError(400, "Esta solicitud ya fue revisada.");
+    }
+    if (order.items.length === 0) throw new HttpError(400, "Agregá al menos un producto antes de aprobar.");
+    const quantities = new Map<string, number>();
+    for (const item of order.items) quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
+    for (const [productId, quantity] of quantities) {
+      const product = db.products.find((entry) => entry.id === productId);
+      if (!product || !product.available || product.soldOut) {
+        throw new HttpError(400, "Quitá los productos que ya no están disponibles antes de aprobar.");
+      }
+      if (product.stock > 0 && product.stock < quantity) {
+        throw new HttpError(400, `No hay stock suficiente de ${product.name}. Quitalo o ajustá el stock antes de aprobar.`);
+      }
+    }
+    for (const item of order.items) {
+      const product = db.products.find((entry) => entry.id === item.productId);
+      if (!product) throw new HttpError(400, "No encontramos un producto del pedido.");
+      item.limitedStock = product.stock > 0;
+      if (item.limitedStock) product.stock -= item.quantity;
+    }
+    order.status = "received";
+    order.paymentStatus = "pending";
+    ensureDeliveryPin(order);
+    logEvent(db, order, session, "approve_whatsapp", "Aprobó la solicitud y la envió a cocina", now);
+    order.updatedAt = now;
+    return order;
+  }
+
   if (action === "message") {
     if (!staff) throw new HttpError(401, "No autorizado.");
     if (session.role === "kitchen" && (order.status !== "preparing" || !order.courierId)) {
@@ -248,6 +311,7 @@ export function applyOrderAction(db: DB, orderId: string, action: string, sessio
 
   if (action === "confirm_payment") {
     if (session.role !== "waiter" && session.role !== "admin") throw new HttpError(401, "El mozo o administración confirman el pago.");
+    if (order.status === "pending_approval") throw new HttpError(400, "Aprobá la solicitud de WhatsApp antes de confirmar el pago.");
     if (order.paymentMethod !== "cash") throw new HttpError(400, "El pago con Mercado Pago se confirma solo cuando se acredita.");
     if (order.status === "cancelled" || order.status === "delivered") throw new HttpError(400, "Ese pedido ya está cerrado.");
     order.paymentStatus = "approved";

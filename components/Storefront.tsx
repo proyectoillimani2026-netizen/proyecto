@@ -58,7 +58,6 @@ export function Storefront({ restaurant, products }: { restaurant: Restaurant; p
   const okTimer = useRef<Record<string, number>>({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [routeOpen, setRouteOpen] = useState(false);
   const [road, setRoad] = useState<{ lat: number; lng: number }[]>([]);
   const [lastOrder, setLastOrder] = useState("");
   const [account, setAccount] = useState<{ name: string; phone?: string; email?: string; locationLabel?: string } | null>(null);
@@ -85,6 +84,7 @@ export function Storefront({ restaurant, products }: { restaurant: Restaurant; p
   const locateRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
+    const previewMode = new URLSearchParams(window.location.search).get("preview") === "admin";
     const storedMode = localStorage.getItem(MODE_KEY);
     if (storedMode === "pickup" || storedMode === "delivery") setMode(storedMode);
     setCart(readCart());
@@ -96,7 +96,7 @@ export function Storefront({ restaurant, products }: { restaurant: Restaurant; p
       .then((data) => {
         const role = data.user?.role || "";
         const staffHome: Record<string, string> = { admin: "/admin", kitchen: "/cocina", delivery: "/delivery", waiter: "/mozo" };
-        if (staffHome[role]) {
+        if (staffHome[role] && !(role === "admin" && previewMode)) {
           window.location.replace(staffHome[role]);
           return;
         }
@@ -343,6 +343,19 @@ export function Storefront({ restaurant, products }: { restaurant: Restaurant; p
     }
   }
 
+  async function locateWithGps() {
+    setGpsBusy(true);
+    setPlaceError("");
+    try {
+      const place = await readGps();
+      applyPlace(place);
+    } catch (reason) {
+      setPlaceError(reason instanceof Error ? reason.message : "No pudimos leer el GPS.");
+    } finally {
+      setGpsBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (!locationOpen) return;
     const text = locationQuery.trim();
@@ -534,6 +547,9 @@ export function Storefront({ restaurant, products }: { restaurant: Restaurant; p
                 aria-autocomplete="list"
                 autoFocus
               />
+              <button className="btn ghost locate-gps" type="button" disabled={gpsBusy} onClick={locateWithGps}>
+                {gpsBusy ? "Buscando GPS..." : "Usar mi GPS"}
+              </button>
               {suggesting || suggestions.length > 0 || placeQuery.trim().length >= 3 ? (
                 <ul className="locate-list" role="listbox">
                   {suggestions.map((place, index) => (
@@ -604,21 +620,17 @@ export function Storefront({ restaurant, products }: { restaurant: Restaurant; p
         </section>
         {destination ? (
           <div className="hero-route">
-            {routeOpen ? (
-              <MiniMap
-                ratio={0.32}
-                maxHeight={200}
-                minHeight={140}
-                road
-                path={road}
-                points={[
-                  { lat: restaurant.latitude, lng: restaurant.longitude, color: "#b4232d" },
-                  { lat: destination.lat, lng: destination.lng, color: "#17633a" },
-                ]}
-              />
-            ) : (
-              <button className="btn ghost" type="button" onClick={() => setRouteOpen(true)}>Ver mapa de la ruta</button>
-            )}
+            <MiniMap
+              ratio={0.32}
+              maxHeight={200}
+              minHeight={140}
+              road
+              path={road}
+              points={[
+                { lat: restaurant.latitude, lng: restaurant.longitude, color: "#b4232d" },
+                { lat: destination.lat, lng: destination.lng, color: "#17633a" },
+              ]}
+            />
             <p>
               <b>{formatKm(km)}</b> entre el local y tu dirección · envío <b>{fee === 0 ? "gratis" : money(fee)}</b>{fee === 0 ? "" : " aprox"}
             </p>
@@ -999,6 +1011,7 @@ function Cart({
           </div>
           {mode === "delivery" && !feeKnown ? <p className="help">Cargá tu dirección arriba para calcular el envío.</p> : null}
           {mode === "delivery" && freeFrom > 0 && fee > 0 ? <p className="help">Envío gratis desde {money(freeFrom)}.</p> : null}
+          <Link className="btn wide ghost" href="/checkout?via=whatsapp">Pedir por WhatsApp</Link>
           <Link className="btn wide" href="/checkout">Ir a pagar</Link>
         </>
       ) : null}

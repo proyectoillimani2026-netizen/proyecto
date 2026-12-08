@@ -28,9 +28,13 @@ export async function PATCH(request: Request) {
       const fee = Math.round(Number(body.deliveryFee));
       const freeFrom = Math.round(Number(body.freeDeliveryFrom));
       const pricePerKm = Math.round(Number(body.pricePerKm));
+      const latitude = Number(body.latitude);
+      const longitude = Number(body.longitude);
       if (!Number.isFinite(fee) || fee < 0) throw new HttpError(400, "El costo de envío no es válido.");
       if (!Number.isFinite(freeFrom) || freeFrom < 0) throw new HttpError(400, "El mínimo para envío gratis no es válido.");
       if (!Number.isFinite(pricePerKm) || pricePerKm < 0) throw new HttpError(400, "El precio por kilómetro no es válido.");
+      if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) throw new HttpError(400, "La latitud debe estar entre -90 y 90.");
+      if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) throw new HttpError(400, "La longitud debe estar entre -180 y 180.");
       db.restaurant = {
         name: clean(body.name, 60) || db.restaurant.name,
         tagline: clean(body.tagline, 160),
@@ -43,11 +47,11 @@ export async function PATCH(request: Request) {
         deliveryFee: fee,
         freeDeliveryFrom: freeFrom,
         pricePerKm,
-        latitude: Number(body.latitude) || db.restaurant.latitude,
-        longitude: Number(body.longitude) || db.restaurant.longitude,
+        latitude,
+        longitude,
         etaDelivery: clean(body.etaDelivery, 40) || db.restaurant.etaDelivery,
         etaPickup: clean(body.etaPickup, 40) || db.restaurant.etaPickup,
-        banner: clean(body.banner, 400) || db.restaurant.banner || "",
+        banner: clean(body.banner, 1000),
       };
       return db.restaurant;
     });

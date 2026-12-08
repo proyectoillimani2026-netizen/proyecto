@@ -18,6 +18,8 @@
   --green-soft: #e8f2e6;
   --green-border: #b8d2b5;
   --neutral-soft: #edf1e8;
+  --selected-bg: #1b291d;
+  --selected-text: #ffffff;
   --header: 72px;
   --shadow: 0 18px 50px rgba(27, 41, 29, 0.11);
   color-scheme: light;
@@ -42,6 +44,8 @@
   --green-soft: #24392a;
   --green-border: #456b4b;
   --neutral-soft: #303b31;
+  --selected-bg: #72d194;
+  --selected-text: #121a14;
   color-scheme: dark;
 }
 
@@ -259,6 +263,7 @@ h1, h2, h3, .logo strong { font-family: var(--font-display), Georgia, serif; fon
   box-shadow: var(--shadow);
 }
 .locate-panel p { margin: 8px 4px 2px; font-size: 13px; }
+.locate-gps { width: 100%; margin-top: 8px; }
 .locate-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow: auto; }
 .locate-list li { margin: 0; }
 .locate-list button {
@@ -502,7 +507,7 @@ input, textarea, select {
 .staff-bar { height: auto; min-height: var(--header); flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; }
 .staff-bar nav { display: flex; gap: 6px; flex-wrap: wrap; }
 .staff-bar nav a { padding: 8px 12px; border-radius: 999px; }
-.staff-bar nav a.active { background: var(--ink); color: white; }
+.staff-bar nav a.active { background: var(--selected-bg); color: var(--selected-text); }
 .identity .mode-switch, .drawer .mode-switch { margin: 0 0 12px; }
 .drawer .mode-switch { margin-left: 0; width: 100%; }
 .drawer .mode-switch button { flex: 1; text-align: center; }
@@ -587,7 +592,7 @@ input, textarea, select {
 .history-filters label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
 .history-filters input { width: auto; }
 .history-filters > button { border: 1px solid var(--line); border-radius: 999px; padding: 10px 16px; background: var(--surface); font-weight: 750; }
-.history-filters > button.active { background: var(--ink); color: white; border-color: var(--ink); }
+.history-filters > button.active { background: var(--selected-bg); color: var(--selected-text); border-color: var(--selected-bg); }
 .inline input.secret-field { width: 180px; }
 .check { display: flex; gap: 8px; align-items: center; font-weight: 700; }
 .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }

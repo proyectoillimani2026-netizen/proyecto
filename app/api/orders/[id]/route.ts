@@ -1,7 +1,7 @@
 import { getSession } from "@/lib/auth";
 import { readDb, updateDb } from "@/lib/db";
 import { jsonError } from "@/lib/http";
-import { applyOrderAction, deliveryPinDue, ensureDeliveryPin, HttpError, withoutCourierSpot, withoutDeliveryPin } from "@/lib/orders";
+import { applyOrderAction, deliveryPinDue, ensureDeliveryPin, guestCanSeeDeliveryPin, HttpError, withoutCourierSpot, withoutDeliveryPin } from "@/lib/orders";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -26,8 +26,9 @@ export async function GET(_request: Request, context: Context) {
   }
   const staff = session && session.role !== "customer";
   if (staff) return Response.json({ order: withoutDeliveryPin(order) });
-  const { messages: _messages, events: _events, deliveryPin: _pin, ...publicOrder } = order;
-  return Response.json({ order: withoutCourierSpot(publicOrder) });
+  const { messages: _messages, events: _events, ...publicOrder } = order;
+  const visibleOrder = withoutCourierSpot(publicOrder);
+  return Response.json({ order: guestCanSeeDeliveryPin(order) ? visibleOrder : withoutDeliveryPin(visibleOrder) });
 }
 
 export async function PATCH(request: Request, context: Context) {

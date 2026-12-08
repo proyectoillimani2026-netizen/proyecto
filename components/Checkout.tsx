@@ -33,8 +33,10 @@ export function Checkout() {
   const [customer, setCustomer] = useState<{ name: string } | null>(null);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authReady, setAuthReady] = useState(false);
+  const [whatsappOrder, setWhatsappOrder] = useState(false);
 
   useEffect(() => {
+    setWhatsappOrder(new URLSearchParams(window.location.search).get("via") === "whatsapp");
     const stored = localStorage.getItem(MODE_KEY);
     if (stored === "pickup" || stored === "delivery") setMode(stored);
     const place = readDestination();
@@ -102,11 +104,12 @@ export function Checkout() {
     }
     setSending(true);
     try {
-      const response = await fetch("/api/orders", {
+      const response = await fetch(whatsappOrder ? "/api/orders/whatsapp" : "/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...draft,
+          paymentMethod: whatsappOrder ? "cash" : draft.paymentMethod,
           mode,
           items: lines.filter((line) => line.product).map((line) => ({ productId: line.product!.id, quantity: line.quantity })),
         }),
@@ -115,7 +118,7 @@ export function Checkout() {
       if (!response.ok) throw new Error(data.error || "No se pudo crear el pedido.");
       writeCart({});
       localStorage.setItem(LAST_ORDER_KEY, data.order.id);
-      window.location.href = data.checkoutUrl || `/pedido/${data.order.id}`;
+      window.location.href = data.whatsappUrl || data.checkoutUrl || `/pedido/${data.order.id}`;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No se pudo crear el pedido.");
       setSending(false);
@@ -132,10 +135,10 @@ export function Checkout() {
       </header>
       <main className="narrow checkout">
         <form className="panel form" onSubmit={submit}>
-          <h1>Checkout</h1>
-          <p className="muted">{mode === "delivery" ? "Te lo llevamos a domicilio." : `Retirás en ${restaurant ? `${restaurant.address}, ${restaurant.city}` : "el local"}.`}</p>
+          <h1>{whatsappOrder ? "Pedir por WhatsApp" : "Checkout"}</h1>
+          <p className="muted">{whatsappOrder ? "Revisamos tu pedido antes de enviarlo a cocina. No necesitás registrarte." : mode === "delivery" ? "Te lo llevamos a domicilio." : `Retirás en ${restaurant ? `${restaurant.address}, ${restaurant.city}` : "el local"}.`}</p>
           {!authReady ? <p className="muted">Cargando tu cuenta...</p> : null}
-          {authReady && !customer ? (
+          {authReady && !customer && !whatsappOrder ? (
             <div className="stack">
               <p>Registrate o entrá para confirmar el pedido y verlo después en tu historial.</p>
               <div className="mode-switch">
@@ -209,17 +212,17 @@ export function Checkout() {
               </div>
             </div>
           ) : null}
-          {customer ? <p className="banner">Pedís como <b>{customer.name}</b>. El pedido queda en <Link href="/cuenta">Mis pedidos</Link>.</p> : null}
+          {customer ? <p className="banner">Pedís como <b>{customer.name}</b>. {whatsappOrder ? "La solicitud queda pendiente de revisión." : <>El pedido queda en <Link href="/cuenta">Mis pedidos</Link>.</>}</p> : null}
           <div className="choices">
             <button className={mode === "delivery" ? "choice active" : "choice"} type="button" onClick={() => { setMode("delivery"); localStorage.setItem(MODE_KEY, "delivery"); }}>Entrega</button>
             <button className={mode === "pickup" ? "choice active" : "choice"} type="button" onClick={() => { setMode("pickup"); localStorage.setItem(MODE_KEY, "pickup"); }}>Retiro</button>
           </div>
-          {customer && draft.customerName.trim().length >= 2 && draft.phone.trim().length >= 6 && draft.email.includes("@") ? (
+          {customer && !whatsappOrder && draft.customerName.trim().length >= 2 && draft.phone.trim().length >= 6 && draft.email.includes("@") ? (
             <p className="muted">Usamos el nombre, el teléfono y el email de tu cuenta. Para cambiarlos, abrí el menú y entrá a Configuración.</p>
           ) : null}
-          {customer && draft.customerName.trim().length < 2 ? <label>Nombre<input required value={draft.customerName} onChange={(event) => set("customerName", event.target.value)} /></label> : null}
-          {customer && draft.phone.trim().length < 6 ? <label>Teléfono<input required value={draft.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+549261..." /></label> : null}
-          {customer && !draft.email.includes("@") ? <label>Email<input type="email" required value={draft.email} onChange={(event) => set("email", event.target.value)} /></label> : null}
+          {(whatsappOrder || customer) && (whatsappOrder || draft.customerName.trim().length < 2) ? <label>Nombre<input required value={draft.customerName} onChange={(event) => set("customerName", event.target.value)} /></label> : null}
+          {(whatsappOrder || customer) && (whatsappOrder || draft.phone.trim().length < 6) ? <label>Teléfono<input required value={draft.phone} onChange={(event) => set("phone", event.target.value)} placeholder="+549261..." /></label> : null}
+          {customer && !whatsappOrder && !draft.email.includes("@") ? <label>Email<input type="email" required value={draft.email} onChange={(event) => set("email", event.target.value)} /></label> : null}
           {mode === "delivery" ? (
             <label>Dirección de entrega
               <input required value={draft.address} onChange={(event) => { set("address", event.target.value); setDestination(null); writeDestination(null); }} placeholder="Calle, número, barrio" />
@@ -240,13 +243,13 @@ export function Checkout() {
             }}>Calcular envío</button>
           ) : null}
           <label>Notas<textarea rows={3} value={draft.notes} onChange={(event) => set("notes", event.target.value)} placeholder="Piso, timbre, sin cebolla..." /></label>
-          <div className="choices">
+          {!whatsappOrder ? <div className="choices">
             <button className={draft.paymentMethod === "cash" ? "choice active" : "choice"} type="button" onClick={() => set("paymentMethod", "cash")}>Efectivo al recibir</button>
             <button className={draft.paymentMethod === "mercadopago" ? "choice active" : "choice"} type="button" onClick={() => set("paymentMethod", "mercadopago")}>Mercado Pago</button>
-          </div>
+          </div> : null}
           {error ? <p className="error">{error}</p> : null}
-          <button className="btn wide" disabled={!customer || sending || lines.length === 0 || missing || (mode === "delivery" && !feeKnown)} type="submit">
-            {sending ? "Enviando..." : `Confirmar · ${money(merchandise + (feeKnown ? fee : 0))}`}
+          <button className="btn wide" disabled={(!whatsappOrder && !customer) || sending || lines.length === 0 || missing || (mode === "delivery" && !feeKnown)} type="submit">
+            {sending ? "Preparando pedido..." : whatsappOrder ? `Pedir por WhatsApp · ${money(merchandise + (feeKnown ? fee : 0))}` : `Confirmar · ${money(merchandise + (feeKnown ? fee : 0))}`}
           </button>
         </form>
         <aside className="panel">

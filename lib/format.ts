@@ -86,6 +86,7 @@ export function sortCategories(categories: string[]) {
 
 export const statusLabel: Record<OrderStatus, string> = {
   pending_payment: "Esperando pago",
+  pending_approval: "Esperando aprobación",
   received: "Nuevo",
   preparing: "En cocina",
   ready: "Listo",

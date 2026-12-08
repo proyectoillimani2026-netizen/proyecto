@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { formatWhen, money, argentinaPhone, categoryOrder, roleLabel } from "@/lib/format";
+import { readGps } from "@/lib/gps";
 import { menuSources } from "@/lib/image-src";
 import { unlimitedStock } from "@/lib/products";
 import type { Product, PublicUser, Restaurant, Role } from "@/lib/types";
@@ -11,6 +12,12 @@ import { StaffHistory } from "./StaffHistory";
 
 type Tab = "pedidos" | "historial" | "productos" | "local" | "equipo" | "clientes";
 type PublicCustomer = { id: string; name: string; email: string; phone: string; confirmed: boolean; locationLabel: string; createdAt: string };
+function parseBusinessHours(hours: string) {
+  const match = hours.match(/^(.*?)\s+de\s+(\d{1,2}:\d{2})\s+a\s+(\d{1,2}:\d{2})$/i);
+  return match
+    ? { days: match[1], opening: match[2], closing: match[3] }
+    : { days: hours, opening: "", closing: "" };
+}
 type Draft = {
   name: string;
   description: string;
@@ -43,6 +50,14 @@ export function AdminPanel() {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(blank);
   const [file, setFile] = useState<File | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [businessDays, setBusinessDays] = useState("");
+  const [openingTime, setOpeningTime] = useState("");
+  const [closingTime, setClosingTime] = useState("");
+  const [savingPlace, setSavingPlace] = useState(false);
+  const [locatingPlace, setLocatingPlace] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [locatedAddress, setLocatedAddress] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [meId, setMeId] = useState("");
@@ -57,6 +72,12 @@ export function AdminPanel() {
     const data = await response.json();
     setProducts(data.products || []);
     setRestaurant(data.restaurant || null);
+    if (data.restaurant) {
+      const hours = parseBusinessHours(data.restaurant.hours || "");
+      setBusinessDays(hours.days);
+      setOpeningTime(hours.opening);
+      setClosingTime(hours.closing);
+    }
     const settings = await fetch("/api/settings", { cache: "no-store" }).then((item) => item.json());
     setMercadopago(Boolean(settings.mercadopago));
   }
@@ -122,6 +143,7 @@ export function AdminPanel() {
       if (file) {
         const form = new FormData();
         form.set("file", file);
+        form.set("kind", "product");
         const upload = await fetch("/api/upload", { method: "POST", body: form });
         const uploaded = await upload.json();
         if (!upload.ok) throw new Error(uploaded.error || "No se pudo subir la imagen.");
@@ -182,19 +204,80 @@ export function AdminPanel() {
     event.preventDefault();
     if (!restaurant) return;
     setError("");
-    const response = await fetch("/api/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(restaurant),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setError(data.error || "No se pudo guardar el local.");
+    setMessage("");
+    if (Boolean(openingTime) !== Boolean(closingTime)) {
+      setError("Completá tanto la hora de apertura como la de cierre.");
       return;
     }
-    setRestaurant(data.restaurant);
-    setNoteFor("local");
-    setMessage("Datos del local guardados.");
+    setSavingPlace(true);
+    try {
+      let banner = restaurant.banner || "";
+      if (bannerFile) {
+        const form = new FormData();
+        form.set("file", bannerFile);
+        form.set("kind", "banner");
+        const upload = await fetch("/api/upload", { method: "POST", body: form });
+        const uploaded = await upload.json();
+        if (!upload.ok) throw new Error(uploaded.error || "No se pudo subir el banner.");
+        banner = uploaded.url;
+      }
+      const hours = [businessDays.trim(), openingTime && closingTime ? `de ${openingTime} a ${closingTime}` : ""].filter(Boolean).join(" ");
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...restaurant, hours, banner }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "No se pudo guardar el local.");
+      setRestaurant(data.restaurant);
+      setBannerFile(null);
+      setNoteFor("local");
+      setMessage("Datos del local guardados.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo guardar el local.");
+    } finally {
+      setSavingPlace(false);
+    }
+  }
+
+  async function locatePlace() {
+    if (!restaurant) return;
+    const query = `${restaurant.address}, ${restaurant.city}, ${restaurant.country}`.trim();
+    if (query.replace(/[, ]/g, "").length < 5) {
+      setError("Completá la dirección y ciudad antes de buscar la ubicación.");
+      return;
+    }
+    setError("");
+    setLocatingPlace(true);
+    try {
+      const response = await fetch(`/api/geo?q=${encodeURIComponent(query)}`);
+      const data = await response.json();
+      if (!response.ok || !data.place) throw new Error(data.error || "No encontramos esa dirección.");
+      setRestaurant((current) => current ? { ...current, latitude: data.place.lat, longitude: data.place.lng } : current);
+      setLocatedAddress(data.place.label);
+      setMessage("Dirección encontrada. Guardá los datos del local para aplicar el cambio.");
+      setNoteFor("local");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo buscar la dirección.");
+    } finally {
+      setLocatingPlace(false);
+    }
+  }
+
+  async function locatePlaceWithGps() {
+    setError("");
+    setLocatingGps(true);
+    try {
+      const place = await readGps();
+      setRestaurant((current) => current ? { ...current, latitude: place.lat, longitude: place.lng } : current);
+      setLocatedAddress(place.short);
+      setMessage("Ubicación GPS encontrada. Guardá los datos del local para aplicar el cambio.");
+      setNoteFor("local");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudo obtener la ubicación GPS.");
+    } finally {
+      setLocatingGps(false);
+    }
   }
 
   async function saveUser(event: FormEvent<HTMLFormElement>) {
@@ -274,7 +357,7 @@ export function AdminPanel() {
       {tab === "pedidos" ? (
         <>
           {lowStock.length > 0 ? <p className="banner">Stock bajo: {lowStock.map((product) => `${product.name} (${product.stock})`).join(", ")}</p> : null}
-          <OrderBoard role="admin" title="Pedidos" intro="Los pedidos en efectivo entran confirmados. Los de Mercado Pago aparecen cuando el pago se acredita." />
+          <OrderBoard role="admin" title="Pedidos" intro="Revisá las solicitudes de WhatsApp y aprobá cada una para enviarla a cocina. Los pedidos de pago entran cuando se acreditan." />
         </>
       ) : null}
 
@@ -312,8 +395,8 @@ export function AdminPanel() {
               <label>Stock<input type="number" min="0" value={draft.stock} onChange={(event) => setDraft({ ...draft, stock: event.target.value })} required /></label>
             </div>
             <p className="muted">Stock 0 es ilimitado. Para cortar las ventas usá Agotado, y para sacarlo del menú usá Ocultar.</p>
-            <label>Foto<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label>
-            <p className="muted">Se guardan dos WebP en Supabase: 256 px para el menú y 720 px para pantallas grandes.</p>
+            <label>Foto<input type="file" accept="image/*" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label>
+            <p className="muted">Las imágenes se convierten a WebP y se optimizan: 256 px para el menú y 720 px para pantallas grandes.</p>
             <label>O URL de imagen<input value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://..." /></label>
             <label className="check"><input type="checkbox" checked={draft.available} onChange={(event) => setDraft({ ...draft, available: event.target.checked })} /> Visible en la tienda</label>
             <div className="actions">
@@ -347,19 +430,44 @@ export function AdminPanel() {
           <h2>Datos del local</h2>
           <label>Nombre<input value={restaurant.name} onChange={(event) => setRestaurant({ ...restaurant, name: event.target.value })} /></label>
           <label>Descripción<input value={restaurant.tagline} onChange={(event) => setRestaurant({ ...restaurant, tagline: event.target.value })} /></label>
-          <label>Dirección<input value={restaurant.address} onChange={(event) => setRestaurant({ ...restaurant, address: event.target.value })} /></label>
-          <label>Ciudad<input value={restaurant.city} onChange={(event) => setRestaurant({ ...restaurant, city: event.target.value })} /></label>
-          <label>País<input value={restaurant.country || ""} onChange={(event) => setRestaurant({ ...restaurant, country: event.target.value })} /></label>
+          <label>Dirección<input value={restaurant.address} onChange={(event) => { setLocatedAddress(""); setRestaurant({ ...restaurant, address: event.target.value }); }} /></label>
+          <label>Ciudad<input value={restaurant.city} onChange={(event) => { setLocatedAddress(""); setRestaurant({ ...restaurant, city: event.target.value }); }} /></label>
+          <label>País<input value={restaurant.country || ""} onChange={(event) => { setLocatedAddress(""); setRestaurant({ ...restaurant, country: event.target.value }); }} /></label>
           <label>Tipo de comida<input value={restaurant.cuisine || ""} onChange={(event) => setRestaurant({ ...restaurant, cuisine: event.target.value })} /></label>
-          <label>Horario<input value={restaurant.hours} onChange={(event) => setRestaurant({ ...restaurant, hours: event.target.value })} /></label>
+          <label>Días de atención<input value={businessDays} onChange={(event) => setBusinessDays(event.target.value)} placeholder="Todos los días" /></label>
+          <div className="inline">
+            <label>Abre a las<input type="time" value={openingTime} onChange={(event) => setOpeningTime(event.target.value)} /></label>
+            <label>Cierra a las<input type="time" value={closingTime} onChange={(event) => setClosingTime(event.target.value)} /></label>
+          </div>
+          {(!openingTime || !closingTime) && restaurant.hours ? <p className="muted">Horario actual: {restaurant.hours}. Completá ambas horas para reemplazarlo.</p> : null}
           <label>Teléfono<input value={restaurant.phone} onChange={(event) => setRestaurant({ ...restaurant, phone: event.target.value })} /></label>
+          <label>Banner de la home — URL<input value={restaurant.banner || ""} onChange={(event) => { setBannerFile(null); setRestaurant({ ...restaurant, banner: event.target.value }); }} placeholder="https://..." /></label>
+          <label>O subir imagen del banner<input type="file" accept="image/*" onChange={(event) => setBannerFile(event.target.files?.[0] || null)} /></label>
+          <p className="muted">Las imágenes raster de hasta 4 MB se convierten a WebP y se optimizan para 800 y 1200 px.</p>
+          {restaurant.banner ? (
+            <div className="actions">
+              <a href={restaurant.banner} target="_blank" rel="noreferrer">Ver banner actual</a>
+              <button className="text-btn" type="button" onClick={() => { setBannerFile(null); setRestaurant({ ...restaurant, banner: "" }); }}>Quitar banner</button>
+            </div>
+          ) : null}
+          <h3>Ubicación del local para delivery</h3>
+          <p className="muted">Escribí la dirección arriba y buscala, o usá el GPS de este dispositivo para ubicar el local con más precisión.</p>
+          <div className="actions">
+            <button className="btn ghost" type="button" disabled={locatingPlace || locatingGps} onClick={locatePlace}>
+              {locatingPlace ? "Buscando dirección..." : "Buscar dirección escrita"}
+            </button>
+            <button className="btn ghost" type="button" disabled={locatingPlace || locatingGps} onClick={locatePlaceWithGps}>
+              {locatingGps ? "Ubicando por GPS..." : "Usar GPS de este dispositivo"}
+            </button>
+          </div>
+          {locatedAddress ? <p className="banner">Dirección encontrada: <b>{locatedAddress}</b></p> : null}
           <div className="inline">
             <label>Precio por km $<input type="number" min="0" value={restaurant.pricePerKm || 0} onChange={(event) => setRestaurant({ ...restaurant, pricePerKm: Number(event.target.value) })} /></label>
             <label>Gratis desde $<input type="number" min="0" value={restaurant.freeDeliveryFrom} onChange={(event) => setRestaurant({ ...restaurant, freeDeliveryFrom: Number(event.target.value) })} /></label>
             <label>Tiempo delivery<input value={restaurant.etaDelivery} onChange={(event) => setRestaurant({ ...restaurant, etaDelivery: event.target.value })} /></label>
             <label>Tiempo retiro<input value={restaurant.etaPickup} onChange={(event) => setRestaurant({ ...restaurant, etaPickup: event.target.value })} /></label>
           </div>
-          <button className="btn" type="submit">Guardar local</button>
+          <button className="btn" type="submit" disabled={savingPlace}>{savingPlace ? "Guardando..." : "Guardar local"}</button>
           {noteFor === "local" && message ? <p className="saved-note" role="status">{message}</p> : null}
         </form>
       ) : null}

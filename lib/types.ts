@@ -25,6 +25,7 @@ export type OrderItem = {
 
 export type OrderStatus =
   | "pending_payment"
+  | "pending_approval"
   | "received"
   | "preparing"
   | "ready"
@@ -59,6 +60,7 @@ export type Order = {
   id: string;
   code: string;
   customerId?: string;
+  source?: "whatsapp";
   customerName: string;
   phone: string;
   email: string;

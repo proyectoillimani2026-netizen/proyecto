@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { formatWhen, money, orderMoment, paymentLabel, roleLabel, statusLabel, argentinaPhone, whatsappHref } from "@/lib/format";
 import type { Order, Role } from "@/lib/types";
 
@@ -7,9 +8,12 @@ export type OrderAction = { action: string; label: string; tone?: "danger" };
 
 export function actionsFor(order: Order, role: Role): OrderAction[] {
   const actions: OrderAction[] = [];
-  const confirmed = order.paymentStatus === "approved" || (order.paymentMethod === "cash" && order.status !== "pending_payment" && order.status !== "cancelled");
+  const confirmed = order.paymentStatus === "approved" || (order.paymentMethod === "cash" && order.status !== "pending_payment" && order.status !== "pending_approval" && order.status !== "cancelled");
   const floor = role === "kitchen" || role === "admin" || role === "waiter";
-  if ((role === "waiter" || role === "admin") && order.paymentMethod === "cash" && !confirmed && order.status !== "cancelled" && order.status !== "delivered") {
+  if (role === "admin" && order.source === "whatsapp" && order.status === "pending_approval") {
+    actions.push({ action: "approve_whatsapp", label: "Aprobar y enviar a cocina" });
+  }
+  if ((role === "waiter" || role === "admin") && order.paymentMethod === "cash" && !confirmed && order.status !== "pending_approval" && order.status !== "cancelled" && order.status !== "delivered") {
     actions.push({ action: "confirm_payment", label: "Confirmar pago" });
   }
   if ((role === "kitchen" || role === "admin") && confirmed && order.status === "received") actions.push({ action: "preparing", label: "Aceptar y preparar" });
@@ -77,6 +81,12 @@ export function OrderCard({
         <strong>{order.code}</strong>
         <span className={`pill ${waiterPill.tone}`}>{waiterPill.label}</span>
       </header>
+      {role === "admin" && order.source === "whatsapp" ? (
+        <p><Link href={`/pedido/${order.id}`}>Ver pedido y seguimiento</Link></p>
+      ) : null}
+      {order.source === "whatsapp" && order.status === "pending_approval" ? (
+        <p className="banner">Solicitud de WhatsApp: todavía no se envió a cocina.</p>
+      ) : null}
       <div>
         <b>{order.customerName}</b>
         <p>{formatWhen(order.createdAt)} · {order.mode === "delivery" ? "Delivery" : "Retiro"}{kitchen ? "" : ` · ${order.paymentMethod === "cash" ? "Efectivo" : "Mercado Pago"} · ${paymentLabel[order.paymentStatus]}`}</p>
@@ -84,7 +94,14 @@ export function OrderCard({
       <p><a href={whatsapp} target="_blank" rel="noreferrer">{argentinaPhone(order.phone)}</a></p>
       {order.mode === "delivery" ? <p><a href={maps} target="_blank" rel="noreferrer">{order.address}</a></p> : <p>{order.address}</p>}
       <ul>
-        {order.items.map((item) => <li key={`${item.productId}-${item.name}`}>{item.quantity} × {item.name}</li>)}
+        {order.items.map((item) => (
+          <li key={`${item.productId}-${item.name}`}>
+            {item.quantity} × {item.name}
+            {role === "admin" && order.source === "whatsapp" && order.status === "pending_approval" ? (
+              <>{" "}<button className="text-btn" type="button" onClick={() => onAction("remove_item", item.productId)}>Quitar</button></>
+            ) : null}
+          </li>
+        ))}
       </ul>
       {order.notes ? <p>Nota: {order.notes}</p> : null}
       {order.courierName ? <p>Repartidor: {order.courierName}</p> : null}

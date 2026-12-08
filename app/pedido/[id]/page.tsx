@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { OrderTracker } from "@/components/OrderTracker";
 import { getSession } from "@/lib/auth";
 import { readDb, updateDb } from "@/lib/db";
-import { deliveryPinDue, ensureDeliveryPin, withoutCourierSpot, withoutDeliveryPin } from "@/lib/orders";
+import { deliveryPinDue, ensureDeliveryPin, guestCanSeeDeliveryPin, withoutCourierSpot, withoutDeliveryPin } from "@/lib/orders";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +21,11 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         return order;
       })
     : found;
-  const order = owns ? stored : withoutCourierSpot(withoutDeliveryPin(stored));
-  return <OrderTracker initial={order} />;
+  const staff = session && session.role !== "customer";
+  const order = owns
+    ? stored
+    : guestCanSeeDeliveryPin(stored) && !staff
+      ? withoutCourierSpot(stored)
+      : withoutCourierSpot(withoutDeliveryPin(stored));
+  return <OrderTracker initial={order} isAdmin={session?.role === "admin"} />;
 }
